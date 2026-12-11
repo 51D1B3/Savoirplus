@@ -1,0 +1,32 @@
+{
+  "name": "biblio-client",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5173",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "fuse.js": "^7.1.0",
+    "idb": "^8.0.4",
+    "pdfjs-dist": "^6.5.438",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^7.10.1",
+    "vite-plugin-pwa": "^2.0.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.7.0",
+    "vite": "^6.4.1"
+  },
+  "overrides": {
+    "vite-plugin-pwa": {
+      "workbox-build": {
+        "glob": "14.0.6",
+        "minimatch": "11.0.12"
+      }
+    }
+  }
+}

@@ -7,13 +7,13 @@ export default function NavigationMobile() {
         <span className="nav-icone" aria-hidden="true">▦</span>
         <span>Cours</span>
       </NavLink>
-      <NavLink to="/mes-cours">
-        <span className="nav-icone" aria-hidden="true">↓</span>
-        <span>Mes cours</span>
-      </NavLink>
       <NavLink to="/a-propos">
         <span className="nav-icone" aria-hidden="true">?</span>
         <span>À propos</span>
+      </NavLink>
+      <NavLink to="/contact">
+        <span className="nav-icone" aria-hidden="true">✉</span>
+        <span>Contact</span>
       </NavLink>
     </nav>
   );

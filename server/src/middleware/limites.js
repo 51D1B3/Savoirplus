@@ -16,5 +16,26 @@ const limiteConnexionAdmin = rateLimit({
   message: { erreur: "Trop de tentatives. Réessayez dans 15 minutes." },
 });
 
-module.exports = { limiteApi, limiteConnexionAdmin };
+const limiteVerificationDeuxFacteurs = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { erreur: "Trop de codes incorrects. Réessayez dans 15 minutes." },
+});
+
+const limiteSuggestions = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { erreur: "Trop de suggestions envoyées. Réessayez dans quelques minutes." },
+});
+
+module.exports = {
+  limiteApi,
+  limiteConnexionAdmin,
+  limiteVerificationDeuxFacteurs,
+  limiteSuggestions,
+};
 

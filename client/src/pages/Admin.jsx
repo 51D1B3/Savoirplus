@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import AdminUtilisateurs from "./AdminUtilisateurs";
 
 const CLE_JETON = "numbib-admin-token";
 const CLE_CHANGEMENT_INITIAL = "numbib-admin-password-change-required";
 
-async function requeteAdmin(url, options = {}) {
+async function requeteAdmin(url, options = {}, jetonRemplacement) {
   const entetes = new Headers(options.headers || {});
-  const jeton = sessionStorage.getItem(CLE_JETON);
+  const jeton = jetonRemplacement || sessionStorage.getItem(CLE_JETON);
   if (jeton) entetes.set("Authorization", `Bearer ${jeton}`);
   if (options.body && !(options.body instanceof FormData)) {
     entetes.set("Content-Type", "application/json");
@@ -15,7 +16,9 @@ async function requeteAdmin(url, options = {}) {
   const reponse = await fetch(url, { ...options, headers: entetes });
   const resultat = reponse.status === 204 ? null : await reponse.json().catch(() => null);
   if (!reponse.ok) {
-    if (reponse.status === 401 && jeton) sessionStorage.removeItem(CLE_JETON);
+    if ((reponse.status === 401 || resultat?.code === "TOTP_REQUIRED") && !jetonRemplacement) {
+      sessionStorage.removeItem(CLE_JETON);
+    }
     throw new Error(resultat?.erreur || "La demande n'a pas pu aboutir.");
   }
   return resultat;
@@ -26,26 +29,65 @@ const formulaireVide = {
 };
 
 function ConnexionAdmin({ apresConnexion, information, erreurInitiale }) {
-  const [email, setEmail] = useState("");
+  const [identifiant, setIdentifiant] = useState("");
   const [motDePasse, setMotDePasse] = useState("");
+  const [codeDeuxFacteurs, setCodeDeuxFacteurs] = useState("");
+  const [etapeDeuxFacteurs, setEtapeDeuxFacteurs] = useState("");
+  const [jetonEtapeDeuxFacteurs, setJetonEtapeDeuxFacteurs] = useState("");
+  const [secretDeuxFacteurs, setSecretDeuxFacteurs] = useState("");
   const [erreur, setErreur] = useState(erreurInitiale || "");
+  const [informationAffichee, setInformationAffichee] = useState(information || "");
   const [chargement, setChargement] = useState(false);
+
+  useEffect(() => {
+    setInformationAffichee(information || "");
+  }, [information]);
+
+  useEffect(() => {
+    if (!erreur && !informationAffichee) return undefined;
+    const minuteur = window.setTimeout(() => {
+      setErreur("");
+      setInformationAffichee("");
+    }, 3000);
+    return () => window.clearTimeout(minuteur);
+  }, [erreur, informationAffichee]);
+
+  function terminerConnexion(resultat) {
+    sessionStorage.setItem(CLE_JETON, resultat.jeton);
+    sessionStorage.setItem(
+      CLE_CHANGEMENT_INITIAL,
+      String(Boolean(resultat.administrateur.changementInitialRequis)),
+    );
+    apresConnexion(resultat.administrateur);
+  }
 
   async function connecter(evenement) {
     evenement.preventDefault();
     setErreur("");
+    setInformationAffichee("");
     setChargement(true);
+    sessionStorage.removeItem(CLE_JETON);
+    sessionStorage.removeItem(CLE_CHANGEMENT_INITIAL);
     try {
       const resultat = await requeteAdmin("/api/admin/connexion", {
         method: "POST",
-        body: JSON.stringify({ email, motDePasse }),
+        body: JSON.stringify({ identifiant, motDePasse }),
       });
-      sessionStorage.setItem(CLE_JETON, resultat.jeton);
-      sessionStorage.setItem(
-        CLE_CHANGEMENT_INITIAL,
-        String(Boolean(resultat.administrateur.changementInitialRequis)),
-      );
-      apresConnexion(resultat.administrateur);
+      setMotDePasse("");
+      if (resultat.etapeDeuxFacteurs) {
+        setJetonEtapeDeuxFacteurs(resultat.jetonEtapeDeuxFacteurs);
+        if (resultat.etapeDeuxFacteurs === "configuration") {
+          const configuration = await requeteAdmin(
+            "/api/admin/2fa/configuration",
+            {},
+            resultat.jetonEtapeDeuxFacteurs,
+          );
+          setSecretDeuxFacteurs(configuration.secret);
+        }
+        setEtapeDeuxFacteurs(resultat.etapeDeuxFacteurs);
+        return;
+      }
+      terminerConnexion(resultat);
     } catch (erreurConnexion) {
       setErreur(erreurConnexion.message);
     } finally {
@@ -53,11 +95,42 @@ function ConnexionAdmin({ apresConnexion, information, erreurInitiale }) {
     }
   }
 
+  async function validerDeuxFacteurs(evenement) {
+    evenement.preventDefault();
+    setErreur("");
+    setChargement(true);
+    try {
+      const resultat = await requeteAdmin(
+        `/api/admin/2fa/${etapeDeuxFacteurs}`,
+        {
+          method: "POST",
+          body: JSON.stringify({ code: codeDeuxFacteurs }),
+        },
+        jetonEtapeDeuxFacteurs,
+      );
+      terminerConnexion(resultat);
+    } catch (erreurVerification) {
+      setErreur(erreurVerification.message);
+      setCodeDeuxFacteurs("");
+    } finally {
+      setChargement(false);
+    }
+  }
+
+  function annulerDeuxFacteurs() {
+    setEtapeDeuxFacteurs("");
+    setJetonEtapeDeuxFacteurs("");
+    setSecretDeuxFacteurs("");
+    setCodeDeuxFacteurs("");
+    setMotDePasse("");
+    setErreur("");
+  }
+
   return (
     <main className="admin-connexion-page">
       <form
         className="admin-connexion"
-        onSubmit={connecter}
+        onSubmit={etapeDeuxFacteurs ? validerDeuxFacteurs : connecter}
         onInvalidCapture={(evenement) => {
           evenement.preventDefault();
           setErreur("Vérifiez les champs obligatoires avant de continuer.");
@@ -67,21 +140,57 @@ function ConnexionAdmin({ apresConnexion, information, erreurInitiale }) {
           <img src="/icons/logo-site.png" alt="" />
         </Link>
         <span className="admin-surtitre">Espace sécurisé</span>
-        <h1>Connexion administrateur</h1>
+        <h1>Connexion à l’espace de gestion</h1>
         <p>Connectez-vous pour gérer la bibliothèque numérique.</p>
-        {information && <div className="admin-alerte admin-alerte-succes" role="status">{information}</div>}
+        {informationAffichee && <div className="admin-alerte admin-alerte-succes" role="status">{informationAffichee}</div>}
         {erreur && <div className="admin-alerte admin-alerte-erreur" role="alert">{erreur}</div>}
-        <label>
-          Adresse e-mail
-          <input type="email" autoComplete="username" required maxLength={190} value={email} onChange={(e) => setEmail(e.target.value)} />
-        </label>
-        <label>
-          Mot de passe
-          <input type="password" autoComplete="current-password" required value={motDePasse} onChange={(e) => setMotDePasse(e.target.value)} />
-        </label>
-        <button className="admin-bouton admin-bouton-principal" disabled={chargement}>
-          {chargement ? "Connexion..." : "Se connecter"}
-        </button>
+        {!etapeDeuxFacteurs ? (
+          <>
+            <label>
+              Code utilisateur ou adresse e-mail
+              <input type="text" autoComplete="username" required maxLength={190} value={identifiant} onChange={(e) => setIdentifiant(e.target.value)} />
+            </label>
+            <label>
+              Mot de passe
+              <input type="password" autoComplete="current-password" required value={motDePasse} onChange={(e) => setMotDePasse(e.target.value)} />
+            </label>
+            <button className="admin-bouton admin-bouton-principal" disabled={chargement}>
+              {chargement ? "Connexion..." : "Se connecter"}
+            </button>
+          </>
+        ) : (
+          <>
+            <h2>{etapeDeuxFacteurs === "configuration" ? "Activer la double authentification" : "Vérification en deux étapes"}</h2>
+            {etapeDeuxFacteurs === "configuration" ? (
+              <>
+                <p>Dans une application d’authentification, ajoutez un compte SavoirPlus et saisissez cette clé secrète :</p>
+                <div className="admin-code-genere admin-cle-totp">{secretDeuxFacteurs}</div>
+                <p>Choisissez le type de code temporel (TOTP), puis saisissez le code à 6 chiffres affiché par l’application.</p>
+              </>
+            ) : (
+              <p>Ouvrez votre application d’authentification et saisissez le code actuel à 6 chiffres.</p>
+            )}
+            <label>
+              Code de vérification
+              <input
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                pattern="[0-9]{6}"
+                maxLength={6}
+                required
+                value={codeDeuxFacteurs}
+                onChange={(e) => setCodeDeuxFacteurs(e.target.value.replace(/\D/g, "").slice(0, 6))}
+              />
+            </label>
+            <button className="admin-bouton admin-bouton-principal" disabled={chargement || codeDeuxFacteurs.length !== 6}>
+              {chargement ? "Vérification..." : "Valider le code"}
+            </button>
+            <button type="button" className="admin-bouton admin-bouton-secondaire" disabled={chargement} onClick={annulerDeuxFacteurs}>
+              Annuler et revenir à la connexion
+            </button>
+          </>
+        )}
         <Link className="admin-retour-site" to="/">← Retour au catalogue</Link>
       </form>
     </main>
@@ -102,6 +211,8 @@ export default function Admin() {
   const [vue, setVue] = useState("resume");
   const [cours, setCours] = useState([]);
   const [stats, setStats] = useState(null);
+  const [suggestions, setSuggestions] = useState([]);
+  const [nombreSuggestions, setNombreSuggestions] = useState(0);
   const [erreur, setErreur] = useState("");
   const [message, setMessage] = useState("");
   const [informationConnexion, setInformationConnexion] = useState("");
@@ -128,7 +239,7 @@ export default function Admin() {
       setMessage("");
       setErreur("");
       minuteurRetour.current = null;
-    }, 5000);
+    }, 3000);
   }, []);
 
   const notifier = useCallback((texte) => {
@@ -189,6 +300,57 @@ export default function Admin() {
   useEffect(() => {
     if (connecte && !changementInitialRequis) chargerDonnees();
   }, [connecte, changementInitialRequis, chargerDonnees]);
+
+  useEffect(() => {
+    if (!connecte || changementInitialRequis) return undefined;
+
+    let actif = true;
+    let requeteEnCours = false;
+    let erreurSignalee = false;
+
+    async function actualiserSuggestions() {
+      if (requeteEnCours) return;
+      requeteEnCours = true;
+      try {
+        if (vue === "suggestions") {
+          const resultat = await requeteAdmin("/api/admin/suggestions");
+          if (!actif) return;
+          setSuggestions(resultat.suggestions);
+          setNombreSuggestions(0);
+          if (resultat.nonLues > 0) {
+            await requeteAdmin("/api/admin/suggestions/lues", { method: "POST" });
+            if (!actif) return;
+          }
+        } else {
+          const resultat = await requeteAdmin("/api/admin/suggestions/compte");
+          if (!actif) return;
+          setNombreSuggestions(resultat.nombre);
+        }
+        erreurSignalee = false;
+      } catch (erreurActualisation) {
+        if (!actif) return;
+        if (!sessionStorage.getItem(CLE_JETON)) {
+          setConnecte(false);
+          return;
+        }
+        if (!erreurSignalee) {
+          signalerErreur(
+            `Actualisation des suggestions impossible : ${erreurActualisation.message}`,
+          );
+          erreurSignalee = true;
+        }
+      } finally {
+        requeteEnCours = false;
+      }
+    }
+
+    actualiserSuggestions();
+    const intervalle = window.setInterval(actualiserSuggestions, 5000);
+    return () => {
+      actif = false;
+      window.clearInterval(intervalle);
+    };
+  }, [connecte, changementInitialRequis, vue, signalerErreur]);
 
   const coursFiltres = useMemo(() => {
     const terme = recherche.trim().toLocaleLowerCase("fr");
@@ -267,6 +429,38 @@ export default function Admin() {
     } catch (erreurPublication) {
       signalerErreur(erreurPublication.message);
     }
+  }
+
+  async function basculerEtoileSuggestion(suggestion) {
+    effacerRetour();
+    const etoile = !Boolean(suggestion.etoile);
+    try {
+      await requeteAdmin(`/api/admin/suggestions/${suggestion.id}/etoile`, {
+        method: "PUT",
+        body: JSON.stringify({ etoile }),
+      });
+      setSuggestions((actuelles) => actuelles.map((item) =>
+        item.id === suggestion.id ? { ...item, etoile: Number(etoile) } : item,
+      ));
+      notifier(etoile ? "Suggestion marquée d’une étoile." : "Étoile retirée de la suggestion.");
+    } catch (erreurEtoile) {
+      signalerErreur(erreurEtoile.message);
+    }
+  }
+
+  function viderSuggestions() {
+    demanderConfirmation({
+      titre: "Vider la boîte de suggestions",
+      texte: "Supprimer définitivement toutes les suggestions ? Cette action est irréversible.",
+      libelleConfirmer: "Tout supprimer",
+      messageAnnulation: "Suppression des suggestions annulée.",
+      action: async () => {
+        await requeteAdmin("/api/admin/suggestions", { method: "DELETE" });
+        setSuggestions([]);
+        setNombreSuggestions(0);
+        notifier("Toutes les suggestions ont été supprimées.");
+      },
+    });
   }
 
   async function changerMotDePasse(evenement) {
@@ -369,20 +563,46 @@ export default function Admin() {
         </Link>
         <nav className="admin-navigation" aria-label="Administration">
           <button className={vue === "resume" ? "actif" : ""} onClick={() => setVue("resume")}><img src="/icons/admin-house.png" alt="" aria-hidden="true" />Dashboard</button>
+          {administrateur?.role === "administrateur" && (
+            <button className={vue === "utilisateurs" ? "actif" : ""} onClick={() => { effacerRetour(); setVue("utilisateurs"); }}>
+              <span className="admin-utilisateurs-icone" aria-hidden="true">
+                <img src="/icons/admin-users.png" alt="" />
+              </span>
+              Utilisateurs
+            </button>
+          )}
           <button className={vue.startsWith("cours") ? "actif" : ""} onClick={() => setVue("cours")}><img src="/icons/admin-cours.png" alt="" aria-hidden="true" />Gestion des cours</button>
+          <button
+            className={vue === "suggestions" ? "actif" : ""}
+            onClick={() => { effacerRetour(); setNombreSuggestions(0); setVue("suggestions"); }}
+            aria-label={`${nombreSuggestions} suggestion${nombreSuggestions === 1 ? "" : "s"} reçue${nombreSuggestions === 1 ? "" : "s"}`}
+          >
+            <span className="admin-suggestion-icone" aria-hidden="true">
+              <img src="/icons/admin-suggestions.png" alt="" />
+              {nombreSuggestions > 0 && (
+                <span className="admin-suggestion-badge">
+                  {nombreSuggestions > 99 ? "99+" : nombreSuggestions}
+                </span>
+              )}
+            </span>
+            Suggestions
+          </button>
           <button className={vue === "parametres" ? "actif" : ""} onClick={() => setVue("parametres")}><img src="/icons/admin-settings.png" alt="" aria-hidden="true" />Paramètres</button>
         </nav>
         <button type="button" className="admin-deconnexion" onClick={demanderDeconnexion}><img src="/icons/admin-log-out.png" alt="" aria-hidden="true" />Déconnexion</button>
         <div className="admin-profil">
           <span className="admin-avatar">{(administrateur?.email || "A").slice(0, 1).toUpperCase()}</span>
-          <span className="admin-email">{administrateur?.email || "Administrateur"}<small>Administrateur</small></span>
+          <span className="admin-email">
+            {administrateur?.email || "Administrateur"}
+            <small>{administrateur?.role === "utilisateur" ? "Utilisateur" : "Administrateur"}</small>
+          </span>
         </div>
       </aside>
 
       <main className="admin-principal">
         <header className="admin-haut">
           <div>
-            <h1>{vue === "resume" ? "Dashboard" : vue === "cours-formulaire" ? (coursModifie ? "Modifier un cours" : "Ajouter un cours") : vue === "cours" ? "Gestion des cours" : "Paramètres"}</h1>
+            <h1>{vue === "resume" ? "Dashboard" : vue === "utilisateurs" ? "Utilisateurs" : vue === "cours-formulaire" ? (coursModifie ? "Modifier un cours" : "Ajouter un cours") : vue === "cours" ? "Gestion des cours" : vue === "suggestions" ? "Suggestions" : "Paramètres"}</h1>
           </div>
         </header>
 
@@ -419,9 +639,30 @@ export default function Admin() {
               <div><h2>Catalogue des cours</h2><p>{cours.length} support{cours.length === 1 ? "" : "s"} au total</p></div>
               <button className="admin-bouton admin-bouton-principal" onClick={ouvrirCreationCours}>＋ Ajouter un cours</button>
             </div>
-            <div className="admin-outils-tableau"><input type="search" placeholder="Rechercher un cours..." value={recherche} onChange={(e) => setRecherche(e.target.value)} /><span>{coursFiltres.length} résultat{coursFiltres.length === 1 ? "" : "s"}</span></div>
+            <div className="admin-outils-tableau">
+              <label className="admin-recherche">
+                <img src="/icons/search.png" alt="" />
+                <input
+                  type="search"
+                  placeholder="Rechercher un cours..."
+                  aria-label="Rechercher un cours"
+                  value={recherche}
+                  onChange={(e) => setRecherche(e.target.value)}
+                />
+              </label>
+              <span>{coursFiltres.length} résultat{coursFiltres.length === 1 ? "" : "s"}</span>
+            </div>
             <TableCours cours={coursFiltres} modifier={ouvrirModificationCours} publication={basculerPublication} supprimer={supprimerCours} />
           </section>
+        )}
+
+        {vue === "utilisateurs" && administrateur?.role === "administrateur" && (
+          <AdminUtilisateurs
+            requeteAdmin={requeteAdmin}
+            notifier={notifier}
+            signalerErreur={signalerErreur}
+            demanderConfirmation={demanderConfirmation}
+          />
         )}
 
         {vue === "cours-formulaire" && (
@@ -449,12 +690,77 @@ export default function Admin() {
           </section>
         )}
 
+        {vue === "suggestions" && (
+          <section className="admin-vue admin-panneau admin-suggestions">
+            <div className="admin-panneau-entete admin-suggestions-entete">
+              <div>
+                <h2>Suggestions des étudiants</h2>
+                <p>Les nouveaux messages apparaissent automatiquement.</p>
+              </div>
+              <button
+                type="button"
+                className="admin-bouton admin-bouton-danger admin-bouton-vider-suggestions"
+                onClick={viderSuggestions}
+                disabled={!suggestions.length}
+              >
+                <img src="/icons/admin-delete.png" alt="" aria-hidden="true" />
+                Vider la boîte
+              </button>
+            </div>
+            {suggestions.length ? (
+              <div className="admin-suggestions-liste">
+                {suggestions.map((suggestion) => (
+                  <article
+                    className={`admin-suggestion ${suggestion.etoile ? "est-etoilee" : ""}`}
+                    key={suggestion.id}
+                  >
+                    <div className="admin-suggestion-entete">
+                      <time dateTime={suggestion.created_at}>
+                        {new Date(suggestion.created_at).toLocaleString("fr-FR", {
+                          dateStyle: "short",
+                          timeStyle: "short",
+                        })}
+                      </time>
+                      <button
+                        type="button"
+                        className={`admin-suggestion-favori ${suggestion.etoile ? "active" : ""}`}
+                        aria-label={suggestion.etoile ? "Retirer l’étoile" : "Marquer d’une étoile"}
+                        aria-pressed={Boolean(suggestion.etoile)}
+                        onClick={() => basculerEtoileSuggestion(suggestion)}
+                      >
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                          <path d="m12 3.5 2.65 5.37 5.93.86-4.29 4.18 1.01 5.9L12 17.02l-5.3 2.79 1.01-5.9-4.29-4.18 5.93-.86L12 3.5Z" />
+                        </svg>
+                      </button>
+                    </div>
+                    <p>{suggestion.message}</p>
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <div className="admin-vide">Aucune suggestion reçue pour le moment.</div>
+            )}
+          </section>
+        )}
+
         {vue === "parametres" && (
           <section className="admin-vue admin-panneau admin-securite">
             <div className="admin-panneau-entete"><div><h2>Informations du compte</h2><p>Votre profil administrateur SavoirPlus.</p></div></div>
             <dl className="admin-informations-compte">
+              {administrateur?.codeUtilisateur && (
+                <>
+                  <dt>Code utilisateur</dt>
+                  <dd>{administrateur.codeUtilisateur}</dd>
+                </>
+              )}
               <dt>Adresse e-mail</dt>
               <dd>{administrateur?.email || "Chargement…"}</dd>
+              {administrateur?.role === "administrateur" && (
+                <>
+                  <dt>Double authentification</dt>
+                  <dd>Activée avec une application TOTP</dd>
+                </>
+              )}
             </dl>
             <div className="admin-panneau-entete admin-entete-mot-de-passe"><div><h2>Changer le mot de passe</h2><p>Choisissez un mot de passe d’au moins 16 caractères.</p></div></div>
             <form

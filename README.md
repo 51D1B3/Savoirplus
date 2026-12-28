@@ -24,11 +24,16 @@ dans le fichier (ne les partagez pas et ne les ajoutez jamais au dépôt) :
 ```powershell
 node -e "console.log(require('node:crypto').randomBytes(64).toString('hex'))"
 node -e "console.log(require('node:crypto').randomBytes(24).toString('base64url'))"
+node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
 ```
 
 La première valeur sert à `JWT_SECRET` (au moins 64 caractères); la seconde
-peut servir à `ADMIN_PASSWORD_INITIAL` (au moins 16 caractères). Définissez
-aussi une adresse personnelle pour `ADMIN_EMAIL` et un mot de passe MySQL fort.
+peut servir à `ADMIN_PASSWORD_INITIAL` (au moins 16 caractères). La troisième
+doit être enregistrée dans `TOTP_ENCRYPTION_KEY` et conservée dans un gestionnaire
+de secrets ou une sauvegarde protégée : elle chiffre la clé de double
+authentification de l’administrateur. Le serveur refuse de démarrer si cette clé
+est absente ou invalide. Définissez aussi une adresse personnelle
+pour `ADMIN_EMAIL` et un mot de passe MySQL fort.
 Le serveur refuse les identifiants initiaux manquants ou les valeurs d’exemple.
 
 ### Initialisation de MySQL
@@ -45,6 +50,15 @@ autorisé à modifier le schéma. Exécutez également
 définitivement les colonnes `auteur` et `description` de `cours`. Les deux
 migrations conservent les titres, PDF et statistiques, mais la suppression des
 colonnes `auteur` et `description` efface définitivement leurs valeurs.
+Exécutez aussi `server/scripts/migration_suggestions.sql` pour créer la table
+des suggestions sur une base déjà existante, puis
+`server/scripts/migration_etoiles_suggestions.sql` pour activer le marquage par
+étoile et la suppression de la boîte. Pour la gestion des comptes utilisateurs,
+exécutez ensuite `server/scripts/migration_utilisateurs.sql`; le compte
+administrateur déjà présent conserve les droits de gestion des utilisateurs.
+Exécutez enfin `server/scripts/migration_totp_admin.sql` pour ajouter les champs
+de double authentification sur une base existante. Arrêtez l’API avant les
+migrations et redémarrez-la après.
 
 ```powershell
 npm --prefix server run seed
@@ -97,8 +111,35 @@ nouveaux mots de passe doivent contenir au moins 16 caractères.
 
 Le tableau de bord SavoirPlus permet de créer, modifier, publier/masquer et supprimer les
 cours, remplacer leurs PDF (50 Mo maximum), consulter les statistiques et
-changer le mot de passe. Les routes de gestion exigent un jeton JWT de deux
-heures; la connexion est limitée à cinq tentatives par adresse IP sur 15 minutes.
+changer le mot de passe. L’administrateur principal peut aussi créer et gérer
+des comptes utilisateurs; ceux-ci se connectent avec leur code à six caractères
+ou leur adresse e-mail et disposent des autres fonctions d’administration, sans accès à l’onglet
+Utilisateurs. Les mots de passe générés font 24 caractères et peuvent être
+changés par l’utilisateur depuis Paramètres. Les suggestions des étudiants sont actualisées
+automatiquement dans l’administration toutes les cinq secondes. Les routes de
+gestion exigent un jeton JWT de deux heures. À sa prochaine connexion après la
+migration, l’administrateur doit configurer une application TOTP (par exemple
+Google Authenticator, Microsoft Authenticator ou Authy); les connexions suivantes
+exigent le mot de passe puis un code temporaire à six chiffres. Les codes sont
+à usage unique, avec cinq tentatives autorisées par adresse IP en 15 minutes.
+La clé TOTP est chiffrée dans MySQL avec `TOTP_ENCRYPTION_KEY`; ne perdez pas
+cette clé et protégez-en une sauvegarde. Si le téléphone est perdu, l’administrateur
+de la base peut désactiver la configuration avec :
+
+```sql
+UPDATE admins
+SET totp_secret = NULL, totp_pending_secret = NULL, totp_active = 0, totp_last_counter = NULL
+WHERE role = 'administrateur';
+```
+
+Il faudra ensuite refaire la configuration à la prochaine connexion. La connexion
+par mot de passe est limitée à cinq tentatives par adresse IP sur 15 minutes.
+L’envoi public de suggestions est
+limité à 30 messages par adresse IP sur 15 minutes.
+Le compte MySQL utilisé par l’application doit disposer des droits `SELECT`,
+`INSERT`, `UPDATE` et `DELETE` sur `suggestions`, des droits `SELECT`, `INSERT`,
+`UPDATE` et `DELETE` sur `admins`, ainsi que des droits `SELECT` et `INSERT` sur
+`codes_utilisateurs`.
 Les PDF sont stockés hors du dossier public.
 
 ### Déploiement sécurisé (gratuit)

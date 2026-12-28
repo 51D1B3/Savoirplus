@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import Fuse from "fuse.js";
 import { chargerCatalogue } from "../services/catalogue-db";
 import CarteCours from "../composants/CarteCours";
 
-export default function Catalogue() {
+export default function Catalogue({ recherche, setRecherche }) {
   const [cours, setCours] = useState([]);
-  const [recherche, setRecherche] = useState("");
   const [tri, setTri] = useState("recent");
   const [chargement, setChargement] = useState(true);
   const [erreur, setErreur] = useState("");
@@ -55,52 +55,12 @@ export default function Catalogue() {
   }, [cours, recherche, tri]);
 
   return (
-    <main className="contenu-page">
-      <section className="bandeau-catalogue" aria-labelledby="titre-catalogue">
-        <div>
-          <p className="surtitre">Bibliothèque numérique</p>
-          <h1 id="titre-catalogue">Vos cours au bon endroit</h1>
-          <p>Trouvez rapidement les supports utiles à vos études.</p>
-        </div>
+    <main className="contenu-page page-catalogue">
+      <section className="introduction-catalogue" aria-labelledby="titre-catalogue">
+        <p className="surtitre">Bibliothèque numérique</p>
+        <h1 id="titre-catalogue">Les ressources pour faire grandir vos connaissances</h1>
+        <p>Retrouvez les supports de cours utiles à votre apprentissage, réunis au même endroit.</p>
       </section>
-      {dateCatalogue && (
-        <p className="date-catalogue">
-          Catalogue {depuisCache ? "disponible hors ligne" : "actualisé"} le{" "}
-          {new Date(dateCatalogue).toLocaleString("fr-FR", {
-            dateStyle: "short",
-            timeStyle: "short",
-          })}
-        </p>
-      )}
-
-      <section className="zone-recherche" aria-label="Recherche de cours">
-        <div className="barre-recherche">
-          <span aria-hidden="true">⌕</span>
-          <input
-            type="search"
-            value={recherche}
-            onChange={(evenement) => setRecherche(evenement.target.value)}
-            placeholder="Rechercher un cours par son titre..."
-            aria-label="Rechercher un cours"
-          />
-          {recherche && (
-            <button type="button" onClick={() => setRecherche("")} aria-label="Effacer la recherche">
-              ×
-            </button>
-          )}
-        </div>
-      </section>
-
-      <section className="barre-tri" aria-label="Tri du catalogue">
-        <label>
-          <span>Trier</span>
-          <select value={tri} onChange={(evenement) => setTri(evenement.target.value)}>
-            <option value="recent">Plus récents</option>
-            <option value="alphabetique">Ordre alphabétique</option>
-          </select>
-        </label>
-      </section>
-
       {erreur && (
         <div className="alerte alerte-erreur" role="alert">
           <strong>Impossible de charger le catalogue.</strong>
@@ -108,32 +68,72 @@ export default function Catalogue() {
         </div>
       )}
 
-      {chargement ? (
-        <div className="grille-cours" aria-busy="true">
-          {[1, 2, 3, 4].map((item) => <div className="squelette-carte" key={item}></div>)}
-        </div>
-      ) : (
-        <>
-          <div className="entete-resultats">
-            <h2>Catalogue</h2>
-            <span>{coursFiltres.length} cours</span>
+      <section className="panneau-nouveautes" aria-labelledby="titre-nouveautes">
+        <div className="nouveautes-entete">
+          <div>
+            <h2 id="titre-nouveautes">Nouveautés</h2>
+            <p>
+              {depuisCache
+                ? "Catalogue disponible hors ligne"
+                : `${coursFiltres.length} support${coursFiltres.length === 1 ? "" : "s"} à découvrir`}
+            </p>
           </div>
-          {coursFiltres.length ? (
-            <div className="grille-cours">
-              {coursFiltres.map((item) => <CarteCours cours={item} key={item.id} />)}
+          <Link className="lien-en-savoir-plus" to="/a-propos">En savoir plus</Link>
+        </div>
+        {dateCatalogue && (
+          <p className="date-catalogue">
+            Catalogue {depuisCache ? "enregistré" : "actualisé"} le{" "}
+            {new Date(dateCatalogue).toLocaleString("fr-FR", {
+              dateStyle: "short",
+              timeStyle: "short",
+            })}
+          </p>
+        )}
+        <div className="outils-catalogue">
+          <section className="zone-recherche" aria-label="Recherche de cours">
+            <div className="barre-recherche">
+              <img src="/icons/search.png" alt="" />
+              <input
+                type="search"
+                value={recherche}
+                onChange={(evenement) => setRecherche(evenement.target.value)}
+                placeholder="Tapez pour rechercher un cours..."
+                aria-label="Rechercher un cours"
+              />
+              {recherche && (
+                <button type="button" onClick={() => setRecherche("")} aria-label="Effacer la recherche">
+                  ×
+                </button>
+              )}
             </div>
-          ) : (
-            <div className="etat-vide">
-              <span aria-hidden="true">⌕</span>
-              <h2>Aucun cours trouvé</h2>
-              <p>Modifiez votre recherche.</p>
-              <button type="button" onClick={() => setRecherche("")}>
-                Réinitialiser
-              </button>
-            </div>
-          )}
-        </>
-      )}
+          </section>
+          <label className="barre-tri">
+            <span>Trier</span>
+            <select value={tri} onChange={(evenement) => setTri(evenement.target.value)}>
+              <option value="recent">Plus récents</option>
+              <option value="alphabetique">Ordre alphabétique</option>
+            </select>
+          </label>
+        </div>
+        {chargement ? (
+          <div className="grille-cours nouveautes-cours" aria-busy="true">
+            {[1, 2, 3, 4, 5, 6].map((item) => <div className="squelette-carte" key={item}></div>)}
+          </div>
+        ) : coursFiltres.length ? (
+          <div className="grille-cours nouveautes-cours">
+            {coursFiltres.map((item) => <CarteCours cours={item} key={item.id} />)}
+          </div>
+        ) : (
+          <div className="etat-vide">
+            <span aria-hidden="true">⌕</span>
+            <h2>Aucun cours trouvé</h2>
+            <p>Modifiez votre recherche.</p>
+            <button type="button" onClick={() => setRecherche("")}>
+              Réinitialiser
+            </button>
+          </div>
+        )}
+      </section>
     </main>
   );
 }
